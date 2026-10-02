@@ -7,7 +7,12 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import type { ApiErrorResponse } from '@app/common/dto/api-response';
+import { ZodValidationException } from 'nestjs-zod';
+import type { ZodError } from 'zod';
+import type {
+  ApiErrorResponse,
+  ValidationIssue,
+} from '@app/common/dto/api-response';
 
 /** Turns any thrown error into one consistent JSON error envelope. */
 @Catch()
@@ -24,6 +29,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
         : HttpStatus.INTERNAL_SERVER_ERROR;
 
     const message = this.extractMessage(exception);
+    const details = this.extractValidationIssues(exception);
 
     if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
       this.logger.error(
@@ -33,10 +39,24 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     const body: ApiErrorResponse = {
       success: false,
-      error: { statusCode: status, message },
+      error: { statusCode: status, message, ...(details && { details }) },
     };
 
     response.status(status).json(body);
+  }
+
+  /** Flattens a Zod validation failure into per-field issues; null otherwise. */
+  private extractValidationIssues(
+    exception: unknown,
+  ): ValidationIssue[] | null {
+    if (!(exception instanceof ZodValidationException)) {
+      return null;
+    }
+    const zodError = exception.getZodError() as ZodError;
+    return zodError.issues.map((issue) => ({
+      path: issue.path.join('.') || '(root)',
+      message: issue.message,
+    }));
   }
 
   /** Pulls a human-readable message (or validation array) out of any error. */

@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { isUniqueViolation } from '@app/database';
+import { hashPassword } from '@app/common/security/password';
 import { UsersRepository } from './users.repository';
 import type { CreateUserDto } from './dto/create-user.dto';
 import type { UpdateUserDto } from './dto/update-user.dto';
@@ -14,7 +15,13 @@ export class UsersService {
 
   async create(dto: CreateUserDto) {
     try {
-      return await this.users.createWithProfile(dto);
+      const passwordHash = await hashPassword(dto.password);
+      return await this.users.createWithProfile({
+        email: dto.email,
+        name: dto.name,
+        bio: dto.bio,
+        passwordHash,
+      });
     } catch (error) {
       // Rely on the DB unique constraint (race-free) rather than check-then-insert.
       if (isUniqueViolation(error)) {
@@ -26,6 +33,11 @@ export class UsersService {
 
   findAll() {
     return this.users.findAll();
+  }
+
+  /** For the auth module: full row incl. password hash, by email. */
+  findByEmailForAuth(email: string) {
+    return this.users.findByEmailForAuth(email);
   }
 
   async findOne(id: string) {

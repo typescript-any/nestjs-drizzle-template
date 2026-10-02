@@ -7,10 +7,9 @@ import {
 } from '@testcontainers/postgresql';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { sql } from 'drizzle-orm';
-import { AppModule } from '../src/app.module';
-import { DRIZZLE } from '../src/database/database.tokens';
-import type { DrizzleDB } from '../src/database/database.types';
-import { UsersService } from '../src/modules/users/users.service';
+import { AppModule } from '@app/app.module';
+import { DB, type DrizzleDB } from '@app/database';
+import { UsersService } from '@app/modules/users/users.service';
 
 /**
  * Boots the real app against an ephemeral Postgres, runs the shipped
@@ -35,8 +34,10 @@ describe('Users (integration)', () => {
     app = moduleRef.createNestApplication();
     await app.init();
 
-    db = app.get<DrizzleDB>(DRIZZLE);
-    await migrate(db, { migrationsFolder: resolve(process.cwd(), 'drizzle') });
+    db = app.get<DrizzleDB>(DB);
+    await migrate(db, {
+      migrationsFolder: resolve(process.cwd(), 'src/database/migrations'),
+    });
 
     service = app.get(UsersService);
   }, 120_000);
@@ -50,6 +51,7 @@ describe('Users (integration)', () => {
     const user = await service.create({
       email: 'alice@example.com',
       name: 'Alice',
+      password: 'password123',
       bio: 'Engineer',
     });
 
@@ -60,9 +62,17 @@ describe('Users (integration)', () => {
   });
 
   it('rejects a duplicate email with a conflict', async () => {
-    await service.create({ email: 'bob@example.com', name: 'Bob' });
+    await service.create({
+      email: 'bob@example.com',
+      name: 'Bob',
+      password: 'password123',
+    });
     await expect(
-      service.create({ email: 'bob@example.com', name: 'Bob II' }),
+      service.create({
+        email: 'bob@example.com',
+        name: 'Bob II',
+        password: 'password123',
+      }),
     ).rejects.toThrow();
 
     const rows = await db.execute(

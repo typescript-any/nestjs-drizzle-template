@@ -18,10 +18,21 @@ export interface PaginatedApiResponse<T> {
   hasPreviousPage: boolean;
 }
 
+/** A single field-level validation problem (from Zod). */
+export interface ValidationIssue {
+  path: string;
+  message: string;
+}
+
 /** Standard error envelope, emitted by AllExceptionsFilter. */
 export interface ApiErrorResponse {
   success: false;
-  error: { statusCode: number; message: string | string[] };
+  error: {
+    statusCode: number;
+    message: string | string[];
+    /** Present only for validation failures: the per-field issues. */
+    details?: ValidationIssue[];
+  };
 }
 
 /** Builds the flattened paginated envelope, computing derived fields. */

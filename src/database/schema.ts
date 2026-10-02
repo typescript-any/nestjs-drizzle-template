@@ -6,3 +6,5 @@
  * full schema in one place. Add a module's schema export here when you create it.
  */
 export * from '@app/modules/users/users.schema';
+export * from '@app/modules/files/files.schema';
+export * from '@app/modules/auth/auth.schema';

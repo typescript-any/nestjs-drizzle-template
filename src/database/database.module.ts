@@ -1,9 +1,4 @@
-import {
-  Global,
-  Inject,
-  Module,
-  OnApplicationShutdown,
-} from '@nestjs/common';
+import { Global, Inject, Module, OnApplicationShutdown } from '@nestjs/common';
 import { ConfigType } from '@nestjs/config';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
@@ -34,7 +29,10 @@ const PG_POOL = Symbol('PG_POOL');
       provide: DB,
       inject: [PG_POOL],
       useFactory: (pool: Pool) =>
-        drizzle(pool, { schema, logger: process.env.NODE_ENV === 'development' }),
+        drizzle(pool, {
+          schema,
+          logger: process.env.NODE_ENV === 'development',
+        }),
     },
   ],
   exports: [DB],

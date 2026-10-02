@@ -9,7 +9,9 @@ const ctx = {
   getHandler: () => undefined,
   getClass: () => undefined,
 } as unknown as ExecutionContext;
-const handlerOf = (value: unknown): CallHandler => ({ handle: () => of(value) });
+const handlerOf = (value: unknown): CallHandler => ({
+  handle: () => of(value),
+});
 const reflector = (raw = false) =>
   ({ getAllAndOverride: () => raw }) as unknown as Reflector;
 
@@ -60,13 +62,17 @@ describe('TransformResponseInterceptor', () => {
 
   it('does not wrap a StreamableFile', async () => {
     const file = new StreamableFile(Buffer.from('x'));
-    const out = await firstValueFrom(interceptor.intercept(ctx, handlerOf(file)));
+    const out = await firstValueFrom(
+      interceptor.intercept(ctx, handlerOf(file)),
+    );
     expect(out).toBe(file);
   });
 
   it('does not wrap a Buffer', async () => {
     const buf = Buffer.from('binary');
-    const out = await firstValueFrom(interceptor.intercept(ctx, handlerOf(buf)));
+    const out = await firstValueFrom(
+      interceptor.intercept(ctx, handlerOf(buf)),
+    );
     expect(out).toBe(buf);
   });
 

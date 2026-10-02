@@ -32,9 +32,10 @@ import { RAW_RESPONSE_KEY } from '@app/common/decorators/raw-response.decorator'
  * Errors never reach here — they are handled by `AllExceptionsFilter`.
  */
 @Injectable()
-export class TransformResponseInterceptor<T>
-  implements NestInterceptor<T, T | ApiResponse<T> | PaginatedApiResponse<unknown>>
-{
+export class TransformResponseInterceptor<T> implements NestInterceptor<
+  T,
+  T | ApiResponse<T> | PaginatedApiResponse<unknown>
+> {
   constructor(private readonly reflector: Reflector) {}
 
   intercept(

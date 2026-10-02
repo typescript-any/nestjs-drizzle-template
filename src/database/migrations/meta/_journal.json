@@ -8,6 +8,20 @@
       "when": 1784908663127,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1790958058482,
+      "tag": "0001_tiny_molly_hayes",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1790958681528,
+      "tag": "0002_brown_iceman",
+      "breakpoints": true
     }
   ]
 }

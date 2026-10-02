@@ -1,151 +1,191 @@
 # NestJS + Drizzle ORM — Modular Monolith Template
 
-A NestJS 11 backend template using **Drizzle ORM** (stable `0.45.x`) on **PostgreSQL**, built around standard NestJS conventions and clean module boundaries.
+A batteries-included NestJS 11 backend template: **Drizzle ORM** on **PostgreSQL**, **Zod** as the single validation library, **JWT auth with RBAC**, **S3-compatible file storage**, rate limiting, CORS, structured logging, health checks, Swagger, Docker, and CI — wired together around clean, vertical module boundaries.
 
-Verified against the pinned versions: `tsc --noEmit`, `nest build`, unit tests, and `drizzle-kit generate` all pass.
+Everything below is built-in and working out of the box. Clone it, point it at Postgres + an S3-compatible bucket, seed, and you have a secured API.
+
+## What's included
+
+| Concern           | Choice                                                                    |
+| ----------------- | ------------------------------------------------------------------------- |
+| Framework         | NestJS 11                                                                 |
+| ORM               | Drizzle ORM `0.45.x` + `drizzle-kit`                                      |
+| Driver            | `pg` (node-postgres) `Pool`                                               |
+| **Validation**    | **Zod** (the only validator — DTOs _and_ env), via `nestjs-zod`           |
+| **Auth**          | JWT access + refresh (rotating, revocable), argon2id hashing              |
+| **Authorization** | RBAC: roles + permissions, `@Roles()` / `@RequirePermissions()` guards    |
+| **File storage**  | S3-compatible (AWS S3 / Cloudflare R2 / MinIO), presigned downloads       |
+| Rate limiting     | `@nestjs/throttler` (global + per-route overrides)                        |
+| CORS              | Configurable via env                                                      |
+| Config            | `@nestjs/config` (`registerAs`) + Zod env validation (fails fast at boot) |
+| Logging           | `nestjs-pino`                                                             |
+| Health            | `@nestjs/terminus` + custom Drizzle indicator                             |
+| API docs          | Swagger at `/docs` (non-production), bearer auth                          |
+| Testing           | Jest (unit) + Testcontainers (integration)                                |
+| Tooling           | ESLint, Prettier, husky + lint-staged + commitlint, GitHub Actions CI     |
 
 ## Conventions this template follows
 
 - **Vertical modules.** Every feature lives under `modules/<name>/` and owns its `controller`, `service`, `repository`, `schema`, and `dto`. A module is a bounded context — including its own database tables.
-- **Standard validation.** DTOs use **class-validator / class-transformer** with the global `ValidationPipe` — the NestJS-standard approach. DTOs are hand-written and **decoupled from the DB schema**: your API contract and your storage layout evolve independently.
-- **Standard errors.** Services throw standard NestJS `HttpException`s (`NotFoundException`, `ConflictException`, …); a single exception filter formats one consistent envelope.
-- **Native transactions.** Transactions use Drizzle's own `db.transaction(cb)` — no extra transaction framework.
-- **Namespaced config.** `config/` holds `registerAs` namespaces (`app`, `database`) plus boot-time env validation — not just an env file.
-- **Reusable building blocks in `common/`.** One real example of each NestJS primitive: decorator, guard, interceptor, filter, pipe, middleware.
-
-## Stack
-
-| Concern | Choice |
-| --- | --- |
-| Framework | NestJS 11 |
-| ORM | Drizzle ORM `0.45.x` + `drizzle-kit` |
-| Driver | `pg` (node-postgres) `Pool` — universal for server / container / k8s |
-| Validation | class-validator + class-transformer |
-| Config | `@nestjs/config` (`registerAs`) + class-validator env validation |
-| Logging | `nestjs-pino` |
-| Health | `@nestjs/terminus` + custom Drizzle indicator |
-| API docs | Swagger at `/docs` (non-production) |
-| Testing | Jest (unit) + Testcontainers (integration) |
+- **Zod everywhere.** DTOs are Zod schemas wrapped with `createZodDto`; the global `ZodValidationPipe` validates requests and Swagger documents them. Env is validated with Zod too. One validation mental model, one dependency.
+- **Standard errors.** Services throw standard NestJS `HttpException`s; a single exception filter formats one consistent envelope (validation failures include per-field `details`).
+- **Native transactions.** Transactions use Drizzle's own `db.transaction(cb)`.
+- **Layering rule:** controller → service → repository. Controllers do HTTP, services hold domain logic + throw standard exceptions, repositories are the only place Drizzle queries (and transaction boundaries) live.
+- **Isolated drivers.** The DB driver lives only in `database/database.module.ts`; the object-storage driver only in `storage/storage.service.ts`. Swap providers by changing config, not code.
 
 ## Getting started
 
 ```bash
 cp .env.example .env
-npm install
-docker compose up -d        # Postgres on :5432
-npm run db:migrate          # apply the shipped initial migration
-npm run start:dev           # http://localhost:3000/api   (docs at /docs)
+pnpm install                       # builds argon2's native addon (see pnpm note)
+docker compose up -d postgres minio minio-init   # Postgres :5432, MinIO :9000 (console :9001)
+pnpm db:migrate                    # apply shipped migrations
+pnpm db:seed                       # seed roles, permissions, and a default admin
+pnpm start:dev                     # http://localhost:3000/api/v1   (docs at /docs)
 ```
+
+Register and log in:
 
 ```bash
-curl -X POST http://localhost:3000/api/users \
+# self-service registration (gets the default 'user' role)
+curl -X POST http://localhost:3000/api/v1/auth/register \
   -H 'content-type: application/json' \
-  -d '{"email":"alice@example.com","name":"Alice","bio":"Engineer"}'
+  -d '{"email":"alice@example.com","name":"Alice","password":"correct-horse-battery"}'
+
+# log in -> { accessToken, refreshToken, ... }
+curl -X POST http://localhost:3000/api/v1/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"email":"alice@example.com","password":"correct-horse-battery"}'
+
+# call a protected route
+curl http://localhost:3000/api/v1/auth/me -H 'authorization: Bearer <accessToken>'
 ```
 
-## Project structure
+> **pnpm note:** `argon2` has a native addon. `package.json#pnpm.onlyBuiltDependencies` whitelists it so `pnpm install` compiles it automatically. Without that, the app segfaults on boot. If you switch package managers, ensure argon2's build script runs.
 
-```
-src/
-├── main.ts                    Bootstrap: ValidationPipe, exception filter, logger, Swagger
-├── app.module.ts              Wires config, logging, DB, health, features; mounts middleware
-├── config/
-│   ├── app.config.ts          registerAs('app')      — port, env, prefix
-│   ├── database.config.ts     registerAs('database') — url, pool size
-│   └── env.validation.ts      class-validator env schema (fails fast at boot)
-├── database/                  Infrastructure only
-│   ├── index.ts               Public surface — import from '@app/database'
-│   ├── database.module.ts     DB provider (Drizzle) + pg Pool, graceful shutdown
-│   ├── db.decorator.ts        DB token + @InjectDb() — the way to inject Drizzle
-│   ├── db-errors.ts           Driver-agnostic error helpers (e.g. isUniqueViolation)
-│   ├── types.ts               DrizzleDB — the typed handle
-│   ├── schema.ts              Re-exports each module's schema (for drizzle-kit + the type)
-│   └── migrations/            drizzle-kit output (.sql + meta); copied to dist on build
-├── common/                    Reusable framework primitives
-│   ├── decorators/            @CurrentUser(), @Public(), @RawResponse()
-│   ├── dto/                   ApiResponse types + Paginated marker class
-│   ├── guards/                ApiKeyGuard (example, honors @Public)
-│   ├── interceptors/          TransformResponseInterceptor (global), LoggingInterceptor (example)
-│   ├── filters/               AllExceptionsFilter (standard error envelope)
-│   ├── pipes/                 TrimStringsPipe (example)
-│   └── middleware/            RequestIdMiddleware (mounted globally)
-├── logging/                   LoggingModule — pino config, kept out of AppModule
-├── health/                    Terminus health check + Drizzle indicator
-└── modules/
-    └── users/                 Reference feature module
-        ├── users.module.ts
-        ├── users.controller.ts    HTTP only
-        ├── users.service.ts       Domain logic, standard exceptions
-        ├── users.repository.ts    Data access layer — all Drizzle queries + tx boundaries
-        ├── users.schema.ts        This module's tables (users + user_profiles)
-        └── dto/                   class-validator DTOs, decoupled from the schema
-```
+## API surface
 
-**The layering rule:** controller → service → repository. Controllers do HTTP, services hold domain logic and throw standard exceptions, repositories are the only place Drizzle queries (and transaction boundaries) live. That discipline is what makes a module cheanly extractable into a service later.
+| Method                | Path                                       | Auth                               |
+| --------------------- | ------------------------------------------ | ---------------------------------- |
+| POST                  | `/api/v1/auth/register`                    | public                             |
+| POST                  | `/api/v1/auth/login`                       | public (rate-limited 5/min)        |
+| POST                  | `/api/v1/auth/refresh`                     | public (valid refresh token)       |
+| POST                  | `/api/v1/auth/logout`                      | bearer                             |
+| GET                   | `/api/v1/auth/me`                          | bearer                             |
+| POST                  | `/api/v1/auth/users/:id/roles`             | bearer + role `admin`              |
+| GET/POST/PATCH/DELETE | `/api/v1/users…`                           | bearer + role `admin`              |
+| POST                  | `/api/v1/files` (multipart `file`)         | bearer                             |
+| GET                   | `/api/v1/files` · `/:id` · `/:id/download` | bearer                             |
+| DELETE                | `/api/v1/files/:id`                        | bearer + permission `files:delete` |
+| GET                   | `/api/health`                              | public (version-neutral)           |
 
-## Absolute imports
+## Authentication & authorization
 
-Import from anywhere in `src/` with the `@app/*` alias instead of brittle `../../` chains:
+- **Tokens.** Login/register return a short-lived **access JWT** (carries `sub`, `email`, `roles`, `permissions`) and a long-lived **refresh token**. Refresh tokens are stored **hashed** (sha256) and **rotated** on every `/auth/refresh` — the presented token is revoked and a new pair issued. `/auth/logout` revokes all of a user's refresh tokens.
+- **Guards (global).** `JwtAuthGuard` authenticates every route except those marked `@Public()`. `RolesGuard` enforces `@Roles(...)` (any-of). `PermissionsGuard` enforces `@RequirePermissions(...)` (all-of). They run in that order.
+- **RBAC model.** `roles` ⟷ `role_permissions` ⟷ `permissions`, and `users` ⟷ `user_roles` ⟷ `roles`. Seeded with `admin` (all permissions) and `user` (`files:read`, `files:write`).
+- **Password hashing.** argon2id with OWASP-minimum parameters, centralized in `common/security/password.ts`.
+
+**Security tradeoff (read this):** roles + permissions are embedded in the access token for stateless guard checks (no DB hit per request). The staleness window therefore equals the access-token TTL (default `15m`) — a revoked role keeps working until the access token expires. Mitigated by short access TTL + refresh rotation + logout revocation. If you need instant revocation, resolve permissions from the DB per request in the guards (documented opt-in — costs a query per request).
+
+## File storage
+
+One S3-compatible driver (`storage/storage.service.ts`) targets AWS S3, Cloudflare R2, Backblaze, or local MinIO — only config changes:
+
+- **Local dev:** MinIO container (`STORAGE_ENDPOINT=http://localhost:9000`, `STORAGE_FORCE_PATH_STYLE=true`). `docker compose up` also runs a one-shot job that creates the bucket.
+- **Staging/prod:** set the provider endpoint (or omit for real AWS S3), real credentials, `STORAGE_FORCE_PATH_STYLE=false`.
+
+Uploads are buffered in memory (size-capped by `STORAGE_MAX_UPLOAD_BYTES`), streamed to the bucket under an opaque `uuid` key, and recorded in the `files` table with a sha256 checksum. Downloads return a **presigned URL** so clients fetch bytes directly from storage.
+
+## Validation (Zod)
 
 ```ts
-import { UsersService } from '@app/modules/users/users.service';
+// modules/users/dto/create-user.dto.ts
+export const createUserSchema = z.strictObject({
+  email: z.email(),
+  name: z.string().min(1).max(200),
+  password: z.string().min(8).max(128),
+  bio: z.string().max(2000).optional(),
+});
+export class CreateUserDto extends createZodDto(createUserSchema) {}
 ```
 
-Configured via `paths` in `tsconfig.json`. `nest build` rewrites the alias to relative paths in `dist/` (no runtime resolver needed); Jest resolves it via `moduleNameMapper`.
+`z.strictObject` rejects unknown keys (the old `forbidNonWhitelisted`). The global `ZodValidationPipe` validates every DTO; `cleanupOpenApiDoc` wires the schemas into Swagger. Validation failures return field-level detail:
+
+```json
+{
+  "success": false,
+  "error": {
+    "statusCode": 400,
+    "message": "Validation failed",
+    "details": [{ "path": "email", "message": "Invalid email address" }]
+  }
+}
+```
 
 ## Response envelope
 
 Every successful response is wrapped by the global `TransformResponseInterceptor`:
 
 ```jsonc
-// single value / object
-{ "success": true, "data": { } }
-
-// paginated list — return `new Paginated(rows, { totalNumber, pageNumber, rowsPerPage })`
-{
-  "success": true,
-  "data": [],
-  "totalNumber": 110,
-  "pageNumber": 1,
-  "rowsPerPage": 20,
-  "totalPages": 6,      // derived
-  "hasNextPage": true,  // derived
-  "hasPreviousPage": false
-}
+{ "success": true, "data": { } }                         // single value
+{ "success": true, "data": [], "totalNumber": 110, ... } // Paginated marker -> flattened
 ```
 
-Errors come out of `AllExceptionsFilter` in a matching shape:
+Opt a handler out with `@RawResponse()` (used by the health check, whose shape monitoring probes parse directly).
 
-```json
-{ "success": false, "error": { "statusCode": 404, "message": "User not found" } }
+## Project structure
+
 ```
-
-Opt a handler out (raw body) with `@RawResponse()` — used by the health check, whose shape monitoring probes parse directly.
+src/
+├── main.ts                    Bootstrap: Zod pipe, CORS, helmet, versioning, Swagger, exception filter
+├── app.module.ts              Wires config, throttler, logging, DB, storage, features; mounts middleware
+├── config/                    registerAs namespaces (app, database, storage, auth) + Zod env validation
+├── database/                  DB driver (Drizzle) + pg Pool, error helpers, schema barrel, migrations
+├── storage/                   S3-compatible StorageService (the only storage driver) + global module
+├── common/                    Reusable primitives
+│   ├── decorators/            @Public, @CurrentUser, @RawResponse, @Roles, @RequirePermissions
+│   ├── guards/                JwtAuthGuard, RolesGuard, PermissionsGuard (+ ApiKeyGuard example)
+│   ├── interceptors/filters/pipes/middleware/   envelope, error envelope, trim, request-id
+│   └── security/              password.ts (argon2id hashing)
+├── logging/ · health/         pino config; Terminus + Drizzle indicator
+└── modules/
+    ├── auth/                  register/login/refresh/logout/me + RBAC tables + JWT strategy
+    ├── users/                 admin user management (reference feature module)
+    └── files/                 upload / presigned download / delete
+scripts/seed.ts                idempotent RBAC + default-admin seed (pnpm db:seed)
+.github/workflows/ci.yml       verify (lint/typecheck/test/build) + integration + docker build
+```
 
 ## Migration workflow
 
-Generate → review the SQL → apply:
-
 ```bash
-npm run db:generate    # diff schema vs snapshot -> reviewable SQL file
-npm run db:migrate     # apply pending migrations in order
-npm run db:studio      # optional: browse data
+pnpm db:generate    # diff schema vs snapshot -> reviewable SQL
+pnpm db:migrate     # apply pending migrations in order
+pnpm db:seed        # roles, permissions, default admin (idempotent)
+pnpm db:studio      # optional: browse data
 ```
 
-`db:push` is included for **local iteration only** — it skips the SQL review and must not touch staging/production.
+`db:push` is for **local iteration only** — it skips SQL review and must not touch staging/production.
 
-## Reference patterns worth reading
+> The auth migration adds a `NOT NULL` `password_hash` to `users`. On a fresh database that's fine. If you already have user rows, add a backfill/default before applying.
 
-- **Transactions** — `users.repository.ts#createWithProfile` inserts the user and its profile inside one `db.transaction(...)`. Not every write needs one: `update`/`remove` are plain single-table operations.
-- **Race-free uniqueness** — `users.service.ts#create` relies on the DB unique constraint and maps the Postgres `23505` error to `ConflictException`, instead of a check-then-insert that can race.
-- **`common/` building blocks** — each file is a minimal, real example of its NestJS primitive. The guard, decorators, interceptor, and pipe are provided for you to apply where needed (not globally wired, so they don't affect the default request path); `RequestIdMiddleware` is mounted globally in `app.module.ts` to show middleware wiring.
+## Absolute imports
+
+`@app/*` maps to `src/*` (see `tsconfig.json` `paths`). `nest build` rewrites it in `dist/`; Jest resolves it via `moduleNameMapper`; the seed script resolves it via `tsx`.
 
 ## Testing
 
 ```bash
-npm test                  # unit tests (repository mocked, no DB)
-npm run test:integration  # boots the app against an ephemeral Postgres (needs Docker)
+pnpm test                  # unit tests (deps mocked, no DB)
+pnpm test:integration      # boots the app against an ephemeral Postgres (needs Docker)
 ```
+
+The full file-upload and login→token→RBAC flows are exercised by booting against real Postgres + MinIO. Unit tests cover service logic (users, files, auth) with mocks.
+
+## Configuration
+
+All env vars are validated at boot (`config/env.validation.ts`); the app refuses to start on a bad environment. See `.env.example` for the full list — database, storage (S3/MinIO), JWT secrets + TTLs, CORS, and rate-limit settings. **Generate real JWT secrets** (`openssl rand -hex 32`) for anything beyond local dev.
 
 ## Targeting serverless / edge later
 
@@ -153,4 +193,12 @@ The driver is isolated to `database.module.ts`. Swap the `pg` `Pool` for `@neond
 
 ## Version note
 
-Pinned to the Drizzle `0.45.x` stable line rather than the `1.0` release candidate, whose relational-query API and config shape are still changing. Revisit once v1 ships as `latest`; the change is localized to the schema and DB module.
+Pinned to the Drizzle `0.45.x` stable line rather than the `1.0` release candidate. Validation uses Zod 4 via `nestjs-zod` 5. Revisit Drizzle v1 once it ships as `latest`; the change is localized to the schema and DB module.
+
+## For AI agents
+
+This repo is documented AI-first. Agents should read [`AGENTS.md`](AGENTS.md) (canonical rules, commands, module recipe, gotchas) before making changes; [`CLAUDE.md`](CLAUDE.md) points there. Deeper topic docs live in [`docs/`](docs/).
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).
